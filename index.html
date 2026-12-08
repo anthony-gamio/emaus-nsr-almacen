@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#1E3A5F">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Almacén y Centro de Mando Emaús · NSR</title>
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./css/styles.css">
+  <!-- Librerías externas ligeras (solo para modo online Supabase y lectura/escritura XLSX) -->
+  <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script defer src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <!-- Scripts locales de la PWA (funcionan tanto en GitHub Pages como en file:// sin CORS) -->
+  <script defer src="./js/config.js"></script>
+  <script defer src="./js/qr.js"></script>
+  <script defer src="./js/data-default.js"></script>
+  <script defer src="./js/store.js"></script>
+  <script defer src="./js/app.js"></script>
+</head>
+<body>
+
+  <!-- Pantalla de Acceso / Portal -->
+  <section id="auth-screen" class="auth-screen">
+    <div class="auth-card">
+      <div class="auth-logo">
+        <img src="./icon.svg" alt="Emaús NSR">
+        <div>
+          <div style="font-weight:800;font-size:1.15rem;color:var(--primary)">Almacén Emaús · NSR</div>
+          <div style="font-size:0.78rem;color:var(--muted)">Parroquia Nuestra Señora de la Reconciliación</div>
+        </div>
+      </div>
+
+      <div style="margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <span id="auth-mode-pill" class="mode-pill demo">Modo Local</span>
+        <button id="btn-open-sb-auth" class="btn btn-outline btn-sm" type="button">Configurar Supabase</button>
+      </div>
+
+      <div style="display:flex;gap:8px;margin-bottom:16px">
+        <button id="btn-tab-login" class="btn btn-primary btn-sm" type="button" style="flex:1">Soy Servidor / Logística</button>
+        <button id="btn-tab-donar" class="btn btn-outline btn-sm" type="button" style="flex:1">Quiero Donar</button>
+      </div>
+
+      <div id="auth-panel-login">
+        <form id="form-login">
+          <div class="field" style="margin-bottom:10px">
+            <label for="login-cel">Celular registrado</label>
+            <input id="login-cel" type="tel" required placeholder="Ej. 999000111" autocomplete="tel">
+          </div>
+          <div class="field" style="margin-bottom:14px">
+            <label for="login-pin">PIN de acceso</label>
+            <input id="login-pin" type="password" required placeholder="****" autocomplete="current-password">
+          </div>
+          <button class="btn btn-primary" type="submit" style="width:100%">Ingresar al Almacén</button>
+        </form>
+        <p id="auth-demo-hint" style="margin:12px 0 0;font-size:0.78rem;color:var(--muted);background:var(--bg);padding:8px 10px;border-radius:8px">
+          <strong>Prueba local inmediata:</strong> Celular <code>999000111</code> · PIN <code>1234</code>. Cuando conectes Supabase usarás tu propio usuario y PIN.
+        </p>
+      </div>
+
+      <div id="auth-panel-donar" class="hidden">
+        <p style="font-size:0.88rem;color:var(--muted);margin-top:0">
+          Consulta las necesidades actuales del retiro y registra tu compromiso de donación. Por privacidad, no se muestran datos personales de la comunidad.
+        </p>
+        <button id="btn-enter-donor" class="btn btn-accent" type="button" style="width:100%">Ver Necesidades y Donar</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Shell Principal de la App -->
+  <div id="app-shell" class="app-shell hidden">
+    <header class="topbar no-print">
+      <div class="brand">
+        <img src="./icon.svg" alt="Logo Emaús">
+        <div>
+          <div class="brand-title">Almacén Emaús · NSR</div>
+          <div class="brand-sub" id="top-user-chip">Logística</div>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <span id="top-mode-pill" class="mode-pill">Modo</span>
+        <button id="btn-install-pwa" class="btn btn-accent btn-sm hidden" type="button">Instalar App</button>
+        <button id="btn-logout" class="btn btn-outline btn-sm" type="button" style="background:rgba(255,255,255,0.14);color:#fff;border-color:rgba(255,255,255,0.28)">Salir</button>
+      </div>
+    </header>
+
+    <div class="main-wrap">
+      <aside id="sidebar-nav" class="sidebar no-print">
+        <div class="nav-divider">Módulo 1 · Logística</div>
+        <button class="nav-btn active" data-nav="resumen" type="button">Resumen y Semáforo</button>
+        <button class="nav-btn" data-nav="cajas" type="button">16 Cajas y Conteo</button>
+        <button class="nav-btn" data-nav="catalogo" type="button">Catálogo y Requerim.</button>
+        <button class="nav-btn" data-nav="donaciones" type="button">Donaciones y Compras</button>
+        <button class="nav-btn" data-nav="centro" type="button">Centro de Mando / QR</button>
+
+        <div class="nav-divider">Próximos Módulos</div>
+        <button class="nav-btn soon" type="button" onclick="window.EmausUI.goCentro('roadmap')">Comunidad (Pronto)</button>
+        <button class="nav-btn soon" type="button" onclick="window.EmausUI.goCentro('roadmap')">Calendario (Pronto)</button>
+      </aside>
+
+      <main id="main-content" class="content"></main>
+    </div>
+
+    <nav id="bottom-nav" class="bottom-nav no-print">
+      <button class="bnav-btn active" data-nav="resumen" type="button"><span class="bnav-ico">●</span><span>Resumen</span></button>
+      <button class="bnav-btn" data-nav="cajas" type="button"><span class="bnav-ico">▣</span><span>Cajas</span></button>
+      <button class="bnav-btn" data-nav="catalogo" type="button"><span class="bnav-ico">≡</span><span>Catálogo</span></button>
+      <button class="bnav-btn" data-nav="donaciones" type="button"><span class="bnav-ico">♥</span><span>Donar</span></button>
+      <button class="bnav-btn" data-nav="centro" type="button"><span class="bnav-ico">⊞</span><span>Mando</span></button>
+    </nav>
+  </div>
+
+  <!-- Modal Genérico -->
+  <div id="modal-backdrop" class="modal-backdrop hidden no-print">
+    <div class="modal-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+        <h3 id="modal-title" style="margin:0;color:var(--primary)">Detalle</h3>
+        <button id="modal-close" class="btn btn-outline btn-sm" type="button">Cerrar</button>
+      </div>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden no-print"></div>
+</body>
+</html>

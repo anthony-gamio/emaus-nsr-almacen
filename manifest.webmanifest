@@ -1,0 +1,19 @@
+{
+  "name": "Almacén y Centro de Mando Emaús NSR",
+  "short_name": "Emaús Logística",
+  "description": "Gestión de inventario por cajas, requerimientos por retiro, donaciones y etiquetas QR - Parroquia Nuestra Señora de la Reconciliación.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#F8FAFC",
+  "theme_color": "#1E3A5F",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
