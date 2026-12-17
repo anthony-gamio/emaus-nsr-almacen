@@ -139,8 +139,8 @@ button { cursor: pointer; }
   z-index: 30;
   background: var(--surface);
   border-top: 1px solid var(--border);
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  display: flex;
+  justify-content: space-around;
   padding: 4px 2px env(safe-area-inset-bottom, 4px);
 }
 .subtabs {
@@ -165,6 +165,7 @@ button { cursor: pointer; }
 }
 .pill-link:hover { filter: brightness(0.95); }
 .bnav-btn {
+  flex: 1;
   border: none;
   background: transparent;
   padding: 6px 4px;
@@ -178,6 +179,99 @@ button { cursor: pointer; }
 }
 .bnav-btn.active { color: var(--primary); }
 .bnav-ico { font-size: 1.15rem; line-height: 1; }
+
+/* Calendario Mensual Cuadrado (Semanas horizontales x 7 días verticales) */
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  border-top: 1px solid var(--border);
+  border-left: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  background: #fff;
+}
+.cal-hdr {
+  background: var(--primary-soft);
+  color: var(--primary);
+  text-align: center;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  padding: 7px 2px;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.cal-cell {
+  min-height: 64px;
+  padding: 4px;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  background: #fff;
+  min-width: 0;
+}
+@media (min-width: 720px) {
+  .cal-cell { min-height: 102px; padding: 6px; gap: 4px; }
+}
+.cal-cell.muted { background: #F8FAFC; color: var(--muted); }
+.cal-cell.today { background: #EFF6FF; box-shadow: inset 0 0 0 2px var(--primary); }
+.cal-day-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+.cal-add-btn {
+  border: none;
+  background: transparent;
+  color: var(--primary);
+  font-weight: 800;
+  font-size: 0.85rem;
+  line-height: 1;
+  padding: 0 3px;
+  border-radius: 4px;
+}
+.cal-add-btn:hover { background: var(--primary-soft); }
+.cal-ev {
+  display: block;
+  width: 100%;
+  border: none;
+  border-radius: 6px;
+  padding: 3px 5px;
+  text-align: left;
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.cal-ev.servicio { background: var(--accent-soft); color: #92400E; }
+.cal-ev.retiro { background: var(--ok-soft); color: var(--ok); }
+.cal-ev.joined { box-shadow: inset 3px 0 0 var(--ok); }
+.mod-chips {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  background: var(--bg);
+  border-radius: 10px;
+}
+.mod-chips label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--text);
+  font-weight: 600;
+  cursor: pointer;
+}
 
 @media (min-width: 900px) {
   .sidebar { display: flex; }

@@ -1,15 +1,17 @@
 /**
- * Store unificado V2 del Centro de Mando Emaús NSR.
- * Pilares: Inicio/Líder, Asistencia y Temas (QR), Comunidad (Maestro), Logística y Finanzas acotada.
- * Soporta Modo Supabase Tiempo Real (RPCs seguras + Broadcast) y Modo Local / Demo Viva.
+ * Store unificado V3 del Centro de Mando Emaús NSR.
+ * Pilares:
+ *   - Inicio: Calendario Mensual Interactivo + Confirmación ("con quién vas")
+ *   - Asistencia: Marcación logueada, Mis Asistencias, Quiénes están, Generador de Miércoles
+ *   - Comunidad: Padrón maestro protegido + Sync Superadmin (teléfonos, claves, roles, módulos)
+ *   - Logística: 16 Cajas, Catálogo, Donaciones/Aportes BIEN/DINERO y Mando de Caja
  */
 (function (global) {
   'use strict';
 
   var LS_SB_CFG = 'emaus_sb_cfg_v1';
   var LS_SESSION = 'emaus_session_v1';
-  var LS_LOCAL_DB = 'emaus_local_db_v2';
-  var LS_QR_REMEMBER = 'emaus_qr_remember_v1';
+  var LS_LOCAL_DB = 'emaus_local_db_v3';
 
   var sbClient = null;
   var sbChannel = null;
@@ -27,15 +29,40 @@
     donacionesResumenPublico: [],
     auditoria: [],
     usuarios: [],
-    // V2: Comunidad, Asistencia, Programas y Cumpleaños
     programas: [],
     sesiones: [],
-    cumpleanosProximos: [],
+    misAsistencias: [],
+    calendario: [],
     comunidad: [],
     verComunidad: false,
-    verFinanzas: false
+    verFinanzas: false,
+    verLogistica: true
   };
 
+  var localSeq = 0;
+  function localUid(prefix) {
+    localSeq += 1;
+    return prefix + '-' + Date.now() + '-' + localSeq;
+  }
+
+  function normCel(cel) { return String(cel || '').replace(/[^0-9]/g, ''); }
+  function normLast9(cel) {
+    var d = normCel(cel);
+    return d.length >= 9 ? d.slice(-9) : '';
+  }
+
+  function hasModulo(mod) {
+    var ses = state.session;
+    if (!ses) return false;
+    var r = ses.rol || '';
+    var mods = Array.isArray(ses.modulos) ? ses.modulos : [];
+    if (mod === 'comunidad') return r === 'LIDER_GENERAL' || r === 'COORDINADOR' || mods.indexOf('comunidad') !== -1;
+    if (mod === 'finanzas') return r === 'LIDER_GENERAL' || r === 'COORDINADOR' || r === 'LIDER_FINANZAS' || mods.indexOf('finanzas') !== -1;
+    if (mod === 'logistica') return ['LIDER_GENERAL', 'COORDINADOR', 'LOGISTICA', 'LIDER_SUBAREA', 'SERVIDOR'].indexOf(r) !== -1 || mods.indexOf('logistica') !== -1;
+    return false;
+  }
+
+  // --- Conexión Supabase ---
   function getSavedSbConfig() {
     var base = global.EMAUS_CONFIG || {};
     var saved = {};
@@ -99,23 +126,16 @@
     }
   }
 
-  var localSeq = 0;
-  function localUid(prefix) {
-    localSeq += 1;
-    return prefix + '-' + Date.now() + '-' + localSeq;
-  }
-
-  function normCel(cel) { return String(cel || '').replace(/[^0-9]/g, ''); }
-  function normLast9(cel) {
-    var d = normCel(cel);
-    return d.length >= 9 ? d.slice(-9) : '';
-  }
-
+  // --- Base de Datos Demo Local (SIN datos personales reales) ---
   function buildSeedLocalDb() {
     var def = global.EMAUS_DEFAULT_DATA;
     var hoy = new Date();
     var isoHoy = hoy.toISOString().slice(0, 10);
+    var ym = isoHoy.slice(0, 7);
+    var satIso = ym + '-19';
+    var nextDay = new Date(hoy.getTime() + 3 * 86400000).toISOString().slice(0, 10);
     var in5 = new Date(hoy.getTime() + 5 * 86400000);
+
     return {
       config: JSON.parse(JSON.stringify(def.config)),
       cajas: JSON.parse(JSON.stringify(def.cajas)),
@@ -128,28 +148,59 @@
           created_at: hoy.toISOString(),
           actor_nombre: 'Sistema Emaús',
           actor_rol: 'SISTEMA',
-          modulo: 'LOGISTICA',
-          accion: 'CARGA_INICIAL_V2',
-          entidad_id: 'V2',
-          detalle: { nota: 'Datos demo locales (sin datos reales personales)' }
+          modulo: 'SISTEMA',
+          accion: 'CARGA_INICIAL_V3',
+          entidad_id: 'V3',
+          detalle: { nota: 'Datos demo locales (sin PII real)' }
         }
-      ],
-      usuarios: [
-        { id: 'u-1', nombre_completo: 'Líder General Demo', celular: '999000111', pin: '1234', rol: 'LIDER_GENERAL', subarea_asignada: 'TODAS', activo: true }
       ],
       programas: [
         { id: 'prog-1', nombre: 'Reunión Semanal Miércoles', descripcion: 'Reuniones semanales de comunidad' },
         { id: 'prog-2', nombre: 'Escuela de Servidores', descripcion: 'Capacitación espiritual y logística' }
       ],
       sesiones: [
-        { id: 'ses-1', codigo_sesion: 'SES-HOY-DEMO', programa_id: 'prog-1', programa_nombre: 'Reunión Semanal Miércoles', fecha: isoHoy, titulo_tema: 'Preparación de Retiro y Palancas', tipo: 'REUNION', abierta: true, notas: '' }
+        { id: 'ses-1', codigo_sesion: 'SES-HOY-DEMO', programa_id: 'prog-1', programa_nombre: 'Reunión Semanal Miércoles', fecha: isoHoy, titulo_tema: 'Reunión Activa · Servicio y Retiro', tipo: 'REUNION', abierta: true, notas: '' },
+        { id: 'ses-0', codigo_sesion: 'SES-20261216', programa_id: 'prog-1', programa_nombre: 'Reunión Semanal Miércoles', fecha: '2026-12-16', titulo_tema: 'Última Reunión del Año 2026', tipo: 'REUNION', abierta: false, notas: '' }
       ],
       comunidad: [
-        { id: 'per-1', codigo_persona: 'PER-0001', nombre_completo: 'Servidor Demo Uno', cumpleanero: 'Servidor Demo', celular: '999111222', celular_9: '999111222', email: '', retiro_origen: 'XV', parroquia: 'NSR', num_servicios: 3, dia_cumple: in5.getDate(), mes_cumple: in5.getMonth() + 1, fecha_nacimiento: '1985-' + String(in5.getMonth() + 1).padStart(2, '0') + '-' + String(in5.getDate()).padStart(2, '0'), tipo: 'SERVIDOR', estado: 'ACTIVO', equipo_habitual: 'Palancas', notas: '' },
-        { id: 'per-2', codigo_persona: 'PER-0002', nombre_completo: 'Caminante Demo Dos', cumpleanero: 'Caminante Demo', celular: '999333444', celular_9: '999333444', email: '', retiro_origen: 'XX', parroquia: 'NSR', num_servicios: 0, dia_cumple: hoy.getDate(), mes_cumple: hoy.getMonth() + 1, fecha_nacimiento: '1990-' + String(hoy.getMonth() + 1).padStart(2, '0') + '-' + String(hoy.getDate()).padStart(2, '0'), tipo: 'CAMINANTE', estado: 'ACTIVO', equipo_habitual: '', notas: '' }
+        { id: 'per-1', codigo_persona: 'PER-0001', nombre_completo: 'Líder General Demo', cumpleanero: 'Líder Demo', celular: '999000111', celular_9: '999000111', email: '', retiro_origen: 'X', parroquia: 'NSR', num_servicios: 5, dia_cumple: 15, mes_cumple: 5, fecha_nacimiento: '1980-05-15', tipo: 'SERVIDOR', estado: 'ACTIVO', equipo_habitual: 'Coordinación', notas: '' },
+        { id: 'per-2', codigo_persona: 'PER-0002', nombre_completo: 'Servidor Demo Sin Fecha', cumpleanero: 'Servidor Demo', celular: '999111222', celular_9: '999111222', email: '', retiro_origen: 'XV', parroquia: 'NSR', num_servicios: 2, dia_cumple: in5.getDate(), mes_cumple: in5.getMonth() + 1, fecha_nacimiento: '', tipo: 'SERVIDOR', estado: 'ACTIVO', equipo_habitual: 'Palancas', notas: 'Clave inicial 0000' },
+        { id: 'per-3', codigo_persona: 'PER-0003', nombre_completo: 'Caminante Demo Usuario', cumpleanero: 'Caminante Demo', celular: '999333444', celular_9: '999333444', email: '', retiro_origen: 'XX', parroquia: 'NSR', num_servicios: 0, dia_cumple: hoy.getDate(), mes_cumple: hoy.getMonth() + 1, fecha_nacimiento: '1990-' + String(hoy.getMonth() + 1).padStart(2, '0') + '-' + String(hoy.getDate()).padStart(2, '0'), tipo: 'CAMINANTE', estado: 'ACTIVO', equipo_habitual: '', notas: '' }
+      ],
+      usuarios: [
+        { id: 'u-1', persona_id: 'per-1', nombre_completo: 'Líder General Demo', celular: '999000111', pin: '1234', rol: 'LIDER_GENERAL', subarea_asignada: 'TODAS', modulos_permitidos: [], activo: true },
+        { id: 'u-2', persona_id: 'per-2', nombre_completo: 'Servidor Demo Sin Fecha', celular: '999111222', pin: '0000', rol: 'SERVIDOR', subarea_asignada: 'Palancas', modulos_permitidos: [], activo: true },
+        { id: 'u-3', persona_id: 'per-3', nombre_completo: 'Caminante Demo Usuario', celular: '999333444', pin: '1990', rol: 'USUARIO', subarea_asignada: 'TODAS', modulos_permitidos: [], activo: true }
       ],
       asistencias: [
-        { id: 'asi-1', sesion_id: 'ses-1', persona_id: 'per-1', es_servidor: true, colaboro_en: 'Logística', origen: 'DEMO', created_at: hoy.toISOString() }
+        { id: 'asi-1', sesion_id: 'ses-0', persona_id: 'per-1', es_servidor: true, colaboro_en: 'Coordinación', origen: 'MIGRACION_2026', created_at: hoy.toISOString() },
+        { id: 'asi-2', sesion_id: 'ses-0', persona_id: 'per-2', es_servidor: true, colaboro_en: 'Palancas', origen: 'MIGRACION_2026', created_at: hoy.toISOString() }
+      ],
+      calendario: [
+        {
+          id: 'act-1',
+          titulo: 'Entrega Caja del Amor',
+          tipo: 'SERVICIO',
+          fecha: satIso,
+          hora_inicio: '09:00',
+          ubicacion: 'Parroquia NSR - Atrio',
+          descripcion: 'Entrega y reparto solidario con hermanos confirmados.',
+          creado_por: 'Líder General Demo',
+          participantes: [
+            { id: 'cp-1', perfil_id: 'u-1', persona_id: 'per-1', nombre_mostrar: 'Líder General Demo', estado: 'VOY', con_quien: 'Voy con mi familia y llevo movilidad' }
+          ]
+        },
+        {
+          id: 'act-2',
+          titulo: 'Reunión Semanal de Comunidad',
+          tipo: 'REUNION',
+          fecha: nextDay,
+          hora_inicio: '19:30',
+          ubicacion: 'Salón Parroquial',
+          descripcion: 'Encuentro semanal de oración y coordinación.',
+          creado_por: 'Líder General Demo',
+          participantes: []
+        }
       ]
     };
   }
@@ -164,6 +215,7 @@
       db = buildSeedLocalDb();
       localStorage.setItem(LS_LOCAL_DB, JSON.stringify(db));
     }
+    if (!Array.isArray(db.calendario)) db.calendario = [];
     syncStateFromLocalDb(db);
     return db;
   }
@@ -202,61 +254,86 @@
       }
     });
 
-    var cumples = [];
+    var userByPer = {};
+    (db.usuarios || []).forEach(function (u) {
+      if (u.persona_id) userByPer[u.persona_id] = u;
+    });
+
     var comunidadAgg = (db.comunidad || []).map(function (cp) {
       var st = asistByPer[cp.id] || { cnt: 0, c90: 0, maxDate: null };
       var dn = donByPer[cp.id] || { cnt: 0, pen: 0 };
-      if (cp.mes_cumple >= 1 && cp.mes_cumple <= 12 && cp.dia_cumple >= 1 && cp.dia_cumple <= 31 && cp.estado === 'ACTIVO') {
-        var bDate = new Date(hoy.getFullYear(), cp.mes_cumple - 1, Math.min(cp.dia_cumple, cp.mes_cumple === 2 ? 28 : 30));
-        if (bDate < hoyMidnight) bDate = new Date(hoy.getFullYear() + 1, cp.mes_cumple - 1, Math.min(cp.dia_cumple, cp.mes_cumple === 2 ? 28 : 30));
-        var diff = Math.round((bDate - hoyMidnight) / 86400000);
-        if (diff >= 0 && diff <= 30) {
-          cumples.push({
-            id: cp.id,
-            nombre_mostrar: cp.cumpleanero || cp.nombre_completo.split(' ')[0],
-            retiro_origen: cp.retiro_origen,
-            dia_cumple: cp.dia_cumple,
-            mes_cumple: cp.mes_cumple,
-            tipo: cp.tipo,
-            dias_faltantes: diff
-          });
-        }
-      }
+      var ua = userByPer[cp.id] || null;
       return Object.assign({}, cp, {
         asistencias_total: st.cnt,
         asistencias_90d: st.c90,
         ultima_asistencia: st.maxDate,
         total_donaciones: dn.cnt,
-        total_aportado_pen: dn.pen
+        total_aportado_pen: dn.pen,
+        perfil_id: ua ? ua.id : null,
+        rol_acceso: ua ? ua.rol : '',
+        modulos_permitidos: ua ? (ua.modulos_permitidos || []) : [],
+        acceso_activo: ua ? !!ua.activo : false
       });
     });
-    cumples.sort(function (a, b) { return a.dias_faltantes - b.dias_faltantes; });
 
     var sesionesAgg = (db.sesiones || []).map(function (s) {
       var c = asistBySes[s.id] || { tot: 0, srv: 0 };
       return Object.assign({}, s, { total_asistentes: c.tot, total_servidores: c.srv });
     });
 
-    return { cumples: cumples, comunidad: comunidadAgg, sesiones: sesionesAgg };
+    var myPerId = state.session ? state.session.persona_id : null;
+    var misAsist = [];
+    if (myPerId) {
+      misAsist = (db.asistencias || []).filter(function (a) { return a.persona_id === myPerId; }).map(function (a) {
+        var s = sesMap[a.sesion_id] || {};
+        return {
+          sesion_id: a.sesion_id,
+          codigo_sesion: s.codigo_sesion || '',
+          fecha: s.fecha || '',
+          titulo_tema: s.titulo_tema || '',
+          programa_nombre: s.programa_nombre || '',
+          es_servidor: a.es_servidor,
+          colaboro_en: a.colaboro_en || ''
+        };
+      }).sort(function (a, b) { return String(b.fecha).localeCompare(String(a.fecha)); });
+    }
+
+    return { comunidad: comunidadAgg, sesiones: sesionesAgg, misAsistencias: misAsist };
   }
 
   function syncStateFromLocalDb(db) {
     state.config = db.config;
-    state.cajas = db.cajas;
-    state.padron = db.padron;
-    state.stock = db.stock;
-    state.donaciones = db.donaciones || [];
+    state.programas = db.programas || [];
+    state.calendario = JSON.parse(JSON.stringify(db.calendario || []));
     state.auditoria = db.auditoria || [];
     state.usuarios = db.usuarios || [];
-    state.programas = db.programas || [];
+
+    state.verComunidad = hasModulo('comunidad');
+    state.verFinanzas = hasModulo('finanzas');
+    state.verLogistica = hasModulo('logistica');
+
+    state.padron = state.verLogistica ? db.padron : [];
+    state.cajas = state.verLogistica ? db.cajas : [];
+    state.stock = state.verLogistica ? db.stock : [];
+    var myPerId = state.session ? state.session.persona_id : null;
+    state.donaciones = (db.donaciones || []).filter(function (d) {
+      return state.verLogistica || state.verFinanzas || (myPerId && d.persona_id === myPerId);
+    });
 
     var agg = computeLocalV2Aggregates(db);
     state.sesiones = agg.sesiones;
-    state.cumpleanosProximos = agg.cumples;
-    var rol = state.session ? state.session.rol : '';
-    state.verComunidad = rol === 'LIDER_GENERAL' || rol === 'COORDINADOR';
-    state.verFinanzas = rol === 'LIDER_GENERAL' || rol === 'COORDINADOR' || rol === 'LIDER_FINANZAS';
+    state.misAsistencias = agg.misAsistencias;
     state.comunidad = state.verComunidad ? agg.comunidad : [];
+
+    // Necesidades públicas para el botón aislado Donar
+    var allSkusCalc = computeAllSkusWithCalc(db);
+    state.necesidadesPublicas = allSkusCalc.filter(function (x) { return x.diferencia !== null && x.diferencia < 0; }).map(function (x) {
+      return {
+        id_sku: x.id_sku, categoria: x.categoria, descripcion_canonica: x.descripcion_canonica,
+        atributo_variante: x.atributo_variante, um_estandar: x.um_estandar, modo_reposicion: x.modo_reposicion,
+        stock_disponible: x.stock_disponible, req_total: x.req_total, faltante: Math.abs(x.diferencia)
+      };
+    });
   }
 
   function saveLocalDb(db) {
@@ -284,14 +361,6 @@
     else localStorage.removeItem(LS_SESSION);
   }
 
-  function getQrRemember() {
-    try { return JSON.parse(localStorage.getItem(LS_QR_REMEMBER) || 'null'); } catch (e) { return null; }
-  }
-  function setQrRemember(obj) {
-    if (obj) localStorage.setItem(LS_QR_REMEMBER, JSON.stringify(obj));
-    else localStorage.removeItem(LS_QR_REMEMBER);
-  }
-
   function addLocalAudit(modulo, accion, entidadId, detalle) {
     var db = loadLocalDb();
     var ses = state.session || { nombre: 'Invitado', rol: 'INVITADO' };
@@ -317,25 +386,51 @@
     return res.data;
   }
 
-  // --- Auth y Carga General ---
+  // --- Auth y Cambio de PIN ---
   async function login(celular, pin) {
     var cel = normCel(celular);
+    var cel9 = normLast9(celular);
+    var pStr = String(pin || '').trim();
     if (state.mode === 'supabase') {
-      var data = await rpc('fn_login_servidor', { p_celular: cel, p_pin: String(pin || '') });
+      var data = await rpc('fn_login_servidor', { p_celular: cel, p_pin: pStr });
       if (!data || !data.ok) throw new Error((data && data.error) || 'Credenciales inválidas.');
-      var ses = { token: data.token, nombre: data.nombre, rol: data.rol, isPublicDonor: false };
+      var ses = {
+        token: data.token,
+        perfil_id: data.perfil_id || null,
+        persona_id: data.persona_id || null,
+        celular: cel9 || cel,
+        nombre: data.nombre,
+        rol: data.rol,
+        subarea: data.subarea || 'TODAS',
+        modulos: Array.isArray(data.modulos) ? data.modulos : [],
+        debe_cambiar_pin: !!data.debe_cambiar_pin
+      };
       setSession(ses);
       return ses;
     } else {
       var db = loadLocalDb();
-      var found = db.usuarios.find(function (u) {
-        return normCel(u.celular) === cel && String(u.pin) === String(pin || '') && u.activo;
+      var found = (db.usuarios || []).find(function (u) {
+        if (!u.activo) return false;
+        var u9 = normLast9(u.celular);
+        var uDig = normCel(u.celular);
+        var phoneMatch = (cel9 && u9 === cel9) || (uDig === cel);
+        return phoneMatch && String(u.pin) === pStr;
       });
       if (!found) {
         addLocalAudit('SEGURIDAD', 'LOGIN_FALLIDO', cel.slice(-4), { nota: 'Modo local' });
-        throw new Error('Celular o PIN incorrecto (Demo local: cel 999000111 / PIN 1234).');
+        throw new Error('Celular o clave incorrecta (Demo: 999000111 / 1234, o 999111222 / 0000, o 999333444 / 1990).');
       }
-      var ses2 = { token: 'local-' + Date.now(), nombre: found.nombre_completo, rol: found.rol, subarea: found.subarea_asignada || 'TODAS', isPublicDonor: false };
+      var ses2 = {
+        token: 'local-' + Date.now(),
+        perfil_id: found.id,
+        persona_id: found.persona_id || null,
+        celular: cel9 || cel,
+        nombre: found.nombre_completo,
+        rol: found.rol,
+        subarea: found.subarea_asignada || 'TODAS',
+        modulos: Array.isArray(found.modulos_permitidos) ? found.modulos_permitidos : [],
+        debe_cambiar_pin: pStr === '0000'
+      };
       setSession(ses2);
       addLocalAudit('SEGURIDAD', 'LOGIN_OK', found.id, { modo: 'local' });
       return ses2;
@@ -344,50 +439,37 @@
 
   async function logout() {
     var ses = state.session;
-    if (state.mode === 'supabase' && ses && ses.token && !ses.isPublicDonor) {
+    if (state.mode === 'supabase' && ses && ses.token) {
       try { await rpc('fn_logout_servidor', { p_token: ses.token }); } catch (e) {}
-    } else if (ses && !ses.isPublicDonor) {
+    } else if (ses) {
       addLocalAudit('SEGURIDAD', 'LOGOUT', '', {});
     }
     setSession(null);
   }
 
-  async function loadAllData() {
+  async function changeMyPin(pinActual, pinNuevo) {
+    var pn = String(pinNuevo || '').trim();
+    if (pn.length < 4) throw new Error('La nueva clave debe tener al menos 4 dígitos.');
     if (state.mode === 'supabase') {
-      if (!state.session || !state.session.token || state.session.isPublicDonor) {
-        return loadPublicNeeds();
+      var res = await rpc('fn_cambiar_mi_pin', { p_token: state.session.token, p_pin_actual: String(pinActual || ''), p_pin_nuevo: pn });
+      if (!res || !res.ok) throw new Error((res && res.error) || 'No se pudo cambiar la clave.');
+      if (state.session) {
+        state.session.debe_cambiar_pin = false;
+        setSession(state.session);
       }
-      var data = await rpc('fn_obtener_datos_logistica', { p_token: state.session.token });
-      if (!data || !data.ok) throw new Error('Sesión expirada.');
-      state.config = data.config || state.config;
-      state.cajas = data.cajas || [];
-      state.padron = data.padron || [];
-      state.stock = data.stock || [];
-      state.donaciones = data.donaciones || [];
-      if (data.usuario) {
-        state.session.rol = data.usuario.rol || state.session.rol;
-        state.session.subarea = data.usuario.subarea || 'TODAS';
-      }
-      // Cargar módulo V2 con fallback elegante si aún no corren el script 03_v2
-      try {
-        var v2 = await rpc('fn_obtener_datos_v2', { p_token: state.session.token });
-        if (v2 && v2.ok) {
-          state.programas = v2.programas || [];
-          state.sesiones = v2.sesiones || [];
-          state.cumpleanosProximos = v2.cumpleanos_proximos || [];
-          state.comunidad = v2.comunidad || [];
-          state.verComunidad = !!v2.ver_comunidad;
-          state.verFinanzas = !!v2.ver_finanzas;
-        }
-      } catch (errV2) {
-        console.warn('Módulo V2 aún no migrado en Supabase:', errV2.message);
-        state.verComunidad = false;
-        state.verFinanzas = state.session.rol === 'COORDINADOR' || state.session.rol === 'LIDER_GENERAL' || state.session.rol === 'LIDER_FINANZAS';
-      }
-      return state;
+      return res;
     } else {
-      loadLocalDb();
-      return state;
+      var db = loadLocalDb();
+      var u = db.usuarios.find(function (x) { return x.id === (state.session && state.session.perfil_id); });
+      if (!u || String(u.pin) !== String(pinActual || '')) throw new Error('Tu clave actual no coincide.');
+      u.pin = pn;
+      saveLocalDb(db);
+      if (state.session) {
+        state.session.debe_cambiar_pin = false;
+        setSession(state.session);
+      }
+      addLocalAudit('SEGURIDAD', 'CAMBIAR_PROPIO_PIN', u.id, {});
+      return { ok: true };
     }
   }
 
@@ -399,21 +481,222 @@
       state.donacionesResumenPublico = (pub && pub.donaciones_resumen) || [];
       return pub;
     } else {
+      var db = loadLocalDb();
+      return { config: state.config, necesidades: state.necesidadesPublicas, donaciones_resumen: [] };
+    }
+  }
+
+  async function loadAllData() {
+    if (state.mode === 'supabase') {
+      if (!state.session || !state.session.token) throw new Error('Sesión requerida.');
+      var data = await rpc('fn_obtener_datos_logistica', { p_token: state.session.token });
+      if (!data || !data.ok) throw new Error('Sesión expirada.');
+      state.config = data.config || state.config;
+      state.cajas = data.cajas || [];
+      state.padron = data.padron || [];
+      state.stock = data.stock || [];
+      state.donaciones = data.donaciones || [];
+      if (data.usuario) {
+        state.session.perfil_id = data.usuario.id || state.session.perfil_id;
+        state.session.persona_id = data.usuario.persona_id || state.session.persona_id;
+        state.session.nombre = data.usuario.nombre || state.session.nombre;
+        state.session.rol = data.usuario.rol || state.session.rol;
+        state.session.subarea = data.usuario.subarea || 'TODAS';
+        state.session.modulos = Array.isArray(data.usuario.modulos) ? data.usuario.modulos : [];
+        setSession(state.session);
+      }
+      var v2 = await rpc('fn_obtener_datos_v2', { p_token: state.session.token });
+      if (v2 && v2.ok) {
+        state.programas = v2.programas || [];
+        state.sesiones = v2.sesiones || [];
+        state.misAsistencias = v2.mis_asistencias || [];
+        state.calendario = v2.calendario || [];
+        state.comunidad = v2.comunidad || [];
+        state.verComunidad = !!v2.ver_comunidad;
+        state.verFinanzas = !!v2.ver_finanzas;
+        state.verLogistica = v2.ver_logistica !== undefined ? !!v2.ver_logistica : hasModulo('logistica');
+      }
+      if (!state.verLogistica) {
+        try { await loadPublicNeeds(); } catch (e) {}
+      }
+      return state;
+    } else {
       loadLocalDb();
-      state.necesidadesPublicas = computeAllSkusWithCalc().filter(function (x) { return x.diferencia !== null && x.diferencia < 0; }).map(function (x) {
-        return {
-          id_sku: x.id_sku, categoria: x.categoria, descripcion_canonica: x.descripcion_canonica,
-          atributo_variante: x.atributo_variante, um_estandar: x.um_estandar, modo_reposicion: x.modo_reposicion,
-          stock_disponible: x.stock_disponible, req_total: x.req_total, faltante: Math.abs(x.diferencia)
-        };
+      return state;
+    }
+  }
+
+  // --- Calendario Mensual V3 ---
+  async function saveActividad(act) {
+    if (state.mode === 'supabase') {
+      var res = await rpc('fn_guardar_actividad', {
+        p_token: state.session.token,
+        p_id: act.id || null,
+        p_fecha: act.fecha,
+        p_hora_inicio: act.hora_inicio || '',
+        p_titulo: act.titulo,
+        p_tipo: act.tipo || 'REUNION',
+        p_ubicacion: act.ubicacion || '',
+        p_descripcion: act.descripcion || ''
       });
-      state.donacionesResumenPublico = (state.donaciones || []).filter(function (d) { return d.estado !== 'CANCELADO'; }).map(function (d) {
-        return {
-          id_sku: d.id_sku, item_nombre: d.item_nombre, cantidad_comprometida: d.cantidad_comprometida,
-          um: d.um, donante_alias: String(d.donante_nombre || '').trim().split(/\s+/)[0], estado: d.estado, created_at: d.created_at
-        };
+      if (!res.ok) throw new Error(res.error);
+      notifyPeers('calendario');
+      await loadAllData();
+      return res;
+    } else {
+      var db = loadLocalDb();
+      if (!act.fecha || !String(act.titulo || '').trim()) throw new Error('Fecha y título obligatorios.');
+      if (act.id) {
+        var ex = db.calendario.find(function (x) { return x.id === act.id; });
+        if (ex) Object.assign(ex, { fecha: act.fecha, hora_inicio: act.hora_inicio || '', titulo: act.titulo.trim(), tipo: act.tipo || 'REUNION', ubicacion: act.ubicacion || '', descripcion: act.descripcion || '' });
+      } else {
+        db.calendario.push({
+          id: localUid('act'),
+          titulo: act.titulo.trim(),
+          tipo: act.tipo || 'REUNION',
+          fecha: act.fecha,
+          hora_inicio: act.hora_inicio || '',
+          ubicacion: act.ubicacion || '',
+          descripcion: act.descripcion || '',
+          creado_por: state.session ? state.session.nombre : 'Líder',
+          participantes: []
+        });
+      }
+      saveLocalDb(db);
+      addLocalAudit('CALENDARIO', act.id ? 'EDITAR_ACTIVIDAD' : 'CREAR_ACTIVIDAD', act.id || 'NEW', { fecha: act.fecha, titulo: act.titulo });
+      return { ok: true };
+    }
+  }
+
+  async function deleteActividad(id) {
+    if (state.mode === 'supabase') {
+      var res = await rpc('fn_eliminar_actividad', { p_token: state.session.token, p_id: id });
+      if (!res.ok) throw new Error(res.error);
+      notifyPeers('calendario');
+      await loadAllData();
+    } else {
+      var db = loadLocalDb();
+      db.calendario = db.calendario.filter(function (x) { return x.id !== id; });
+      saveLocalDb(db);
+    }
+  }
+
+  async function rsvpActividad(actividadId, estado, conQuien) {
+    if (state.mode === 'supabase') {
+      var res = await rpc('fn_apuntarse_actividad', {
+        p_token: state.session.token,
+        p_actividad_id: actividadId,
+        p_estado: estado || 'VOY',
+        p_con_quien: conQuien || ''
       });
-      return { config: state.config, necesidades: state.necesidadesPublicas, donaciones_resumen: state.donacionesResumenPublico };
+      if (!res.ok) throw new Error(res.error);
+      notifyPeers('calendario');
+      await loadAllData();
+    } else {
+      var db = loadLocalDb();
+      var ev = db.calendario.find(function (x) { return x.id === actividadId; });
+      if (!ev) throw new Error('Actividad no encontrada.');
+      ev.participantes = ev.participantes || [];
+      var pId = state.session.perfil_id;
+      var ex = ev.participantes.find(function (p) { return p.perfil_id === pId; });
+      if (ex) {
+        ex.estado = estado || 'VOY';
+        ex.con_quien = conQuien || '';
+        ex.nombre_mostrar = state.session.nombre;
+      } else {
+        ev.participantes.push({
+          id: localUid('cp'),
+          perfil_id: pId,
+          persona_id: state.session.persona_id || null,
+          nombre_mostrar: state.session.nombre,
+          estado: estado || 'VOY',
+          con_quien: conQuien || ''
+        });
+      }
+      saveLocalDb(db);
+    }
+  }
+
+  // --- Asistencia Logueada & Miércoles ---
+  async function markMyAttendance(sesionId, colaboroEn) {
+    if (state.mode === 'supabase') {
+      var res = await rpc('fn_marcar_mi_asistencia', {
+        p_token: state.session.token,
+        p_sesion_id: sesionId,
+        p_colaboro_en: colaboroEn || ''
+      });
+      if (!res.ok) throw new Error(res.error);
+      notifyPeers('asistencia');
+      await loadAllData();
+      return res;
+    } else {
+      var db = loadLocalDb();
+      var ev = db.sesiones.find(function (s) { return s.id === sesionId; });
+      if (!ev || !ev.abierta) throw new Error('Esta sesión está cerrada.');
+      var perId = state.session.persona_id;
+      if (!perId) {
+        var newPer = { id: localUid('per'), codigo_persona: 'PER-' + String(db.comunidad.length + 1).padStart(4, '0'), nombre_completo: state.session.nombre, celular: '', celular_9: '', tipo: 'SERVIDOR', estado: 'ACTIVO' };
+        db.comunidad.push(newPer);
+        perId = newPer.id;
+        state.session.persona_id = perId;
+        setSession(state.session);
+      }
+      var ex = db.asistencias.find(function (a) { return a.sesion_id === ev.id && a.persona_id === perId; });
+      if (ex) {
+        if (colaboroEn) ex.colaboro_en = colaboroEn;
+      } else {
+        db.asistencias.push({
+          id: localUid('asi'), sesion_id: ev.id, persona_id: perId,
+          es_servidor: state.session.rol !== 'USUARIO', colaboro_en: colaboroEn || '',
+          origen: 'APP_LOGUEADO', created_at: new Date().toISOString()
+        });
+      }
+      saveLocalDb(db);
+      addLocalAudit('ASISTENCIA', 'MARCAR_PROPIA', ev.codigo_sesion, { fecha: ev.fecha });
+      return { ok: true, nombre: state.session.nombre, fecha: ev.fecha, tema: ev.titulo_tema };
+    }
+  }
+
+  async function generateWednesdays(params) {
+    if (state.mode === 'supabase') {
+      var res = await rpc('fn_generar_miercoles', {
+        p_token: state.session.token,
+        p_fecha_inicio: params.fecha_inicio,
+        p_fecha_fin: params.fecha_fin,
+        p_programa_id: params.programa_id || null,
+        p_titulo_base: params.titulo_base || 'Reunión Semanal Miércoles'
+      });
+      if (!res.ok) throw new Error(res.error);
+      notifyPeers('asistencia');
+      await loadAllData();
+      return res;
+    } else {
+      var db = loadLocalDb();
+      var d = new Date(params.fecha_inicio + 'T00:00:00');
+      var end = new Date(params.fecha_fin + 'T00:00:00');
+      var hoyIso = new Date().toISOString().slice(0, 10);
+      var base = (params.titulo_base || 'Reunión Semanal Miércoles').trim();
+      var pr = (db.programas || []).find(function (x) { return x.id === params.programa_id; });
+      var cnt = 0;
+      while (d <= end && cnt < 80) {
+        if (d.getDay() === 3) {
+          var iso = d.toISOString().slice(0, 10);
+          var cod = 'SES-' + iso.replace(/-/g, '');
+          if (!db.sesiones.some(function (s) { return s.codigo_sesion === cod; })) {
+            var p = iso.split('-');
+            db.sesiones.push({
+              id: localUid('ses'), codigo_sesion: cod, programa_id: params.programa_id || null,
+              programa_nombre: pr ? pr.nombre : '', fecha: iso,
+              titulo_tema: base + ' (' + p[2] + '/' + p[1] + '/' + p[0] + ')',
+              tipo: 'REUNION', abierta: iso === hoyIso, notas: ''
+            });
+            cnt++;
+          }
+        }
+        d.setDate(d.getDate() + 1);
+      }
+      saveLocalDb(db);
+      return { ok: true, creadas: cnt };
     }
   }
 
@@ -508,8 +791,7 @@
       });
       if (!res.ok) throw new Error(res.error);
       notifyPeers('donacion');
-      await loadPublicNeeds();
-      if (state.session && !state.session.isPublicDonor) await loadAllData();
+      await loadAllData();
     } else {
       var cel = normCel(payload.donante_celular);
       if (!payload.item_nombre || !(cant > 0) || !payload.donante_nombre || cel.length < 6) {
@@ -518,10 +800,11 @@
       var db = loadLocalDb();
       var cel9 = normLast9(cel);
       var match = (db.comunidad || []).filter(function (p) { return p.celular_9 === cel9; });
+      var persId = match.length === 1 ? match[0].id : (state.session ? state.session.persona_id : null);
+      var persNom = match.length === 1 ? match[0].nombre_completo : (state.session ? state.session.nombre : '');
       var item = {
         id: localUid('don'), id_sku: payload.id_sku || null,
-        persona_id: match.length === 1 ? match[0].id : null,
-        persona_nombre: match.length === 1 ? match[0].nombre_completo : '',
+        persona_id: persId, persona_nombre: persNom,
         tipo_aporte: tipoAp, monto_pen: tipoAp === 'DINERO' ? cant : null,
         fecha_aporte: new Date().toISOString().slice(0, 10),
         item_nombre: payload.item_nombre, cantidad_comprometida: cant,
@@ -532,7 +815,6 @@
       db.donaciones.unshift(item);
       saveLocalDb(db);
       addLocalAudit('DONACIONES', 'COMPROMISO_DONACION', item.id, { tipo: tipoAp, item: item.item_nombre, cantidad: cant });
-      await loadPublicNeeds();
     }
   }
 
@@ -559,75 +841,7 @@
     }
   }
 
-  // --- Operaciones Comunidad y Asistencia V2 ---
-  async function loadQrSession(codigoSesion) {
-    if (state.mode === 'supabase') {
-      try {
-        var res = await rpc('fn_obtener_sesion_qr_publica', { p_codigo_sesion: codigoSesion || '' });
-        if (!res || !res.ok) throw new Error((res && res.error) || 'No hay sesión abierta.');
-        return res.sesion;
-      } catch (err) {
-        if (/schema cache|Could not find the function/i.test(err.message || '')) {
-          throw new Error('Falta ejecutar el script SQL 03_v2_comunidad_y_asistencia.sql en Supabase para activar Asistencia QR.');
-        }
-        throw err;
-      }
-    } else {
-      var db = loadLocalDb();
-      var ev = codigoSesion
-        ? (db.sesiones || []).find(function (s) { return s.codigo_sesion.toUpperCase() === codigoSesion.toUpperCase(); })
-        : (db.sesiones || []).find(function (s) { return s.abierta; });
-      if (!ev) throw new Error('No hay sesión abierta.');
-      return ev;
-    }
-  }
-
-  async function submitQrAttendance(payload) {
-    if (state.mode === 'supabase') {
-      return await rpc('fn_registrar_asistencia_qr', {
-        p_codigo_sesion: payload.codigo_sesion,
-        p_celular: payload.celular,
-        p_persona_id: payload.persona_id || null,
-        p_es_servidor: payload.es_servidor !== false,
-        p_colaboro_en: payload.colaboro_en || '',
-        p_nombre_nuevo: payload.nombre_nuevo || ''
-      });
-    } else {
-      var db = loadLocalDb();
-      var ev = (db.sesiones || []).find(function (s) { return s.codigo_sesion.toUpperCase() === String(payload.codigo_sesion || '').toUpperCase(); });
-      if (!ev || !ev.abierta) return { ok: false, error: 'Sesión cerrada o no encontrada.' };
-      var cel9 = normLast9(payload.celular);
-      if (cel9.length !== 9) return { ok: false, error: 'Ingresa un celular válido (mínimo 9 dígitos).' };
-      var pers = null;
-      if (payload.persona_id) {
-        pers = db.comunidad.find(function (p) { return p.id === payload.persona_id && p.celular_9 === cel9; });
-        if (!pers) return { ok: false, error: 'La persona seleccionada no coincide con ese celular.' };
-      } else {
-        var cands = db.comunidad.filter(function (p) { return p.celular_9 === cel9; });
-        if (cands.length === 1) pers = cands[0];
-        else if (cands.length > 1) {
-          return { ok: true, estado: 'DESEMPATE_REQUERIDO', candidatos: cands.map(function (c) { return { id: c.id, nombre_completo: c.nombre_completo }; }) };
-        } else {
-          if (!payload.nombre_nuevo) return { ok: false, estado: 'NO_ENCONTRADO', error: 'Celular no encontrado. Escribe tu nombre para registrarte.' };
-          pers = {
-            id: localUid('per'), codigo_persona: 'PER-' + String(db.comunidad.length + 1).padStart(4, '0'),
-            nombre_completo: payload.nombre_nuevo.trim(), cumpleanero: payload.nombre_nuevo.trim(),
-            celular: normCel(payload.celular), celular_9: cel9, retiro_origen: '', parroquia: 'NSR',
-            num_servicios: 0, tipo: payload.es_servidor !== false ? 'SERVIDOR' : 'CAMINANTE', estado: 'ACTIVO'
-          };
-          db.comunidad.push(pers);
-        }
-      }
-      var ex = db.asistencias.find(function (a) { return a.sesion_id === ev.id && a.persona_id === pers.id; });
-      if (!ex) {
-        db.asistencias.push({ id: localUid('asi'), sesion_id: ev.id, persona_id: pers.id, es_servidor: payload.es_servidor !== false, colaboro_en: payload.colaboro_en || '', origen: 'QR_WEB', created_at: new Date().toISOString() });
-      }
-      saveLocalDb(db);
-      addLocalAudit('ASISTENCIA', 'CHECKIN_QR', ev.codigo_sesion, { persona: pers.nombre_completo });
-      return { ok: true, estado: 'REGISTRADO', persona_id: pers.id, nombre: pers.nombre_completo, codigo_persona: pers.codigo_persona, tema: ev.titulo_tema };
-    }
-  }
-
+  // --- Comunidad, Sesiones y Usuarios con Sync Superadmin ---
   async function savePersona(p) {
     if (state.mode === 'supabase') {
       var res = await rpc('fn_guardar_persona', {
@@ -636,7 +850,9 @@
         p_fecha_nac: p.fecha_nacimiento || null, p_retiro: p.retiro_origen || '',
         p_parroquia: p.parroquia || 'NSR', p_num_servicios: Number(p.num_servicios || 0),
         p_tipo: p.tipo || 'SERVIDOR', p_estado: p.estado || 'ACTIVO',
-        p_equipo: p.equipo_habitual || '', p_notas: p.notas || ''
+        p_equipo: p.equipo_habitual || '', p_notas: p.notas || '',
+        p_pin_nuevo: p.pin_nuevo || '', p_rol_acceso: p.rol_acceso || '',
+        p_modulos: Array.isArray(p.modulos_permitidos) ? p.modulos_permitidos : null
       });
       if (!res.ok) throw new Error(res.error);
       notifyPeers('comunidad');
@@ -646,23 +862,45 @@
       var db = loadLocalDb();
       var cel = normCel(p.celular);
       var cel9 = normLast9(p.celular);
-      var dia = null, mes = null;
+      var dia = null, mes = null, yr = null;
       if (p.fecha_nacimiento && /^\d{4}-\d{2}-\d{2}$/.test(p.fecha_nacimiento)) {
         var pts = p.fecha_nacimiento.split('-');
-        mes = Number(pts[1]); dia = Number(pts[2]);
+        yr = Number(pts[0]); mes = Number(pts[1]); dia = Number(pts[2]);
       }
-      if (p.id) {
-        var ex = db.comunidad.find(function (x) { return x.id === p.id; });
+      var targetId = p.id;
+      if (targetId) {
+        var ex = db.comunidad.find(function (x) { return x.id === targetId; });
         if (ex) Object.assign(ex, p, { celular: cel, celular_9: cel9, dia_cumple: dia, mes_cumple: mes });
       } else {
+        targetId = localUid('per');
         db.comunidad.push(Object.assign({}, p, {
-          id: localUid('per'), codigo_persona: 'PER-' + String(db.comunidad.length + 1).padStart(4, '0'),
+          id: targetId, codigo_persona: 'PER-' + String(db.comunidad.length + 1).padStart(4, '0'),
           celular: cel, celular_9: cel9, dia_cumple: dia, mes_cumple: mes
         }));
       }
+      // Sync con usuarios (login)
+      var ua = db.usuarios.find(function (u) { return u.persona_id === targetId; });
+      var defaultRol = p.rol_acceso || (p.tipo === 'SERVIDOR' || p.tipo === 'SACERDOTE' ? 'SERVIDOR' : 'USUARIO');
+      if (ua) {
+        ua.nombre_completo = p.nombre_completo;
+        if (cel) ua.celular = cel;
+        if (p.rol_acceso) ua.rol = p.rol_acceso;
+        if (Array.isArray(p.modulos_permitidos)) ua.modulos_permitidos = p.modulos_permitidos;
+        if (p.pin_nuevo && String(p.pin_nuevo).trim().length >= 4) ua.pin = String(p.pin_nuevo).trim();
+        if (p.estado === 'INACTIVO') ua.activo = false;
+      } else if (cel9.length === 9) {
+        var pinIni = (p.pin_nuevo && String(p.pin_nuevo).trim().length >= 4)
+          ? String(p.pin_nuevo).trim()
+          : ((yr && yr >= 1920 && yr <= 2009) ? String(yr) : '0000');
+        db.usuarios.push({
+          id: localUid('u'), persona_id: targetId, nombre_completo: p.nombre_completo,
+          celular: cel9, pin: pinIni, rol: defaultRol, subarea_asignada: 'TODAS',
+          modulos_permitidos: Array.isArray(p.modulos_permitidos) ? p.modulos_permitidos : [], activo: true
+        });
+      }
       saveLocalDb(db);
-      addLocalAudit('COMUNIDAD', p.id ? 'EDITAR_PERSONA' : 'CREAR_PERSONA', p.id || 'NEW', { nombre: p.nombre_completo });
-      return { ok: true };
+      addLocalAudit('COMUNIDAD', p.id ? 'EDITAR_PERSONA' : 'CREAR_PERSONA', targetId, { nombre: p.nombre_completo });
+      return { ok: true, id: targetId };
     }
   }
 
@@ -721,8 +959,8 @@
         var cp = (db.comunidad || []).find(function (p) { return p.id === a.persona_id; }) || {};
         return {
           id: a.id, persona_id: a.persona_id, codigo_persona: cp.codigo_persona || '',
-          nombre_completo: cp.nombre_completo || '', celular_9: cp.celular_9 || '',
-          retiro_origen: cp.retiro_origen || '', es_servidor: a.es_servidor, colaboro_en: a.colaboro_en, origen: a.origen, created_at: a.created_at
+          nombre_completo: cp.nombre_completo || '', retiro_origen: cp.retiro_origen || '',
+          es_servidor: a.es_servidor, colaboro_en: a.colaboro_en, origen: a.origen, created_at: a.created_at
         };
       });
     }
@@ -772,27 +1010,62 @@
   async function saveUser(u) {
     if (state.mode === 'supabase') {
       var res = await rpc('fn_gestionar_usuario', {
-        p_token: state.session.token, p_nombre: u.nombre_completo, p_celular: u.celular,
-        p_pin: u.pin || '', p_rol: u.rol, p_activo: u.activo !== false, p_subarea: u.subarea_asignada || 'TODAS'
+        p_token: state.session.token,
+        p_id: u.id || null,
+        p_nombre: u.nombre_completo,
+        p_celular: u.celular,
+        p_pin: u.pin || '',
+        p_rol: u.rol,
+        p_activo: u.activo !== false,
+        p_subarea: u.subarea_asignada || 'TODAS',
+        p_modulos: Array.isArray(u.modulos_permitidos) ? u.modulos_permitidos : [],
+        p_persona_id: u.persona_id || null
       });
       if (!res.ok) throw new Error(res.error);
       await loadUsers();
+      await loadAllData();
     } else {
       var db = loadLocalDb();
       var cel = normCel(u.celular);
+      var cel9 = normLast9(u.celular);
       if (cel.length < 6 || !u.nombre_completo) throw new Error('Nombre y celular válidos obligatorios.');
-      var ex = db.usuarios.find(function (x) { return normCel(x.celular) === cel; });
+      var ex = u.id
+        ? db.usuarios.find(function (x) { return x.id === u.id; })
+        : (u.persona_id
+          ? db.usuarios.find(function (x) { return x.persona_id === u.persona_id; })
+          : db.usuarios.find(function (x) { return normCel(x.celular) === cel; }));
+
+      var persId = u.persona_id || (ex ? ex.persona_id : null);
+      if (!persId && cel9) {
+        var cpMatch = db.comunidad.filter(function (c) { return c.celular_9 === cel9; });
+        if (cpMatch.length === 1) persId = cpMatch[0].id;
+      }
+
       if (ex) {
-        ex.nombre_completo = u.nombre_completo; ex.rol = u.rol;
+        ex.nombre_completo = u.nombre_completo;
+        ex.celular = cel;
+        ex.rol = u.rol;
         ex.subarea_asignada = u.subarea_asignada || ex.subarea_asignada || 'TODAS';
+        ex.modulos_permitidos = Array.isArray(u.modulos_permitidos) ? u.modulos_permitidos : (ex.modulos_permitidos || []);
         ex.activo = u.activo !== false;
-        if (u.pin && u.pin.length >= 4) ex.pin = u.pin;
+        ex.persona_id = persId;
+        if (u.pin && String(u.pin).trim().length >= 4) ex.pin = String(u.pin).trim();
       } else {
-        if (!u.pin || u.pin.length < 4) throw new Error('PIN inicial mínimo 4 dígitos.');
+        if (!u.pin || String(u.pin).trim().length < 4) throw new Error('PIN inicial mínimo 4 dígitos.');
         db.usuarios.push({
-          id: localUid('u'), nombre_completo: u.nombre_completo, celular: cel, pin: u.pin,
-          rol: u.rol, subarea_asignada: u.subarea_asignada || 'TODAS', activo: u.activo !== false
+          id: localUid('u'), persona_id: persId, nombre_completo: u.nombre_completo, celular: cel,
+          pin: String(u.pin).trim(), rol: u.rol, subarea_asignada: u.subarea_asignada || 'TODAS',
+          modulos_permitidos: Array.isArray(u.modulos_permitidos) ? u.modulos_permitidos : [],
+          activo: u.activo !== false
         });
+      }
+      if (persId) {
+        var cp = db.comunidad.find(function (c) { return c.id === persId; });
+        if (cp) {
+          cp.nombre_completo = u.nombre_completo;
+          cp.celular = cel;
+          cp.celular_9 = cel9;
+        }
       }
       saveLocalDb(db);
       addLocalAudit('SEGURIDAD', 'GESTION_USUARIO', cel.slice(-4), { nombre: u.nombre_completo, rol: u.rol, activo: u.activo !== false });
@@ -816,9 +1089,15 @@
     return Math.round((fijo + pp * mult) * 100) / 100;
   }
 
-  function computeAllSkusWithCalc() {
+  function computeAllSkusWithCalc(sourceDb) {
+    var pad = sourceDb ? (sourceDb.padron || []) : state.padron;
+    var stk = sourceDb ? (sourceDb.stock || []) : state.stock;
+    var caj = sourceDb ? (sourceDb.cajas || []) : state.cajas;
+    var don = sourceDb ? (sourceDb.donaciones || []) : state.donaciones;
+    var cfg = sourceDb ? (sourceDb.config || state.config) : state.config;
+
     var stockMap = {}; var boxMap = {}; var donMap = {};
-    state.stock.forEach(function (ln) {
+    stk.forEach(function (ln) {
       if (!stockMap[ln.id_sku]) stockMap[ln.id_sku] = { disp: 0, noEnc: 0, esp: 0, alerts: [] };
       stockMap[ln.id_sku].disp += Number(ln.stock_disponible || 0);
       stockMap[ln.id_sku].noEnc += Number(ln.stock_no_encontrado || 0);
@@ -826,18 +1105,18 @@
       if (ln.estado_hallazgo && ln.estado_hallazgo !== 'OK') stockMap[ln.id_sku].alerts.push(ln.estado_hallazgo);
 
       if (!boxMap[ln.id_sku]) boxMap[ln.id_sku] = [];
-      var cajaObj = state.cajas.find(function (cx) { return cx.id_caja === ln.id_caja; });
+      var cajaObj = caj.find(function (cx) { return cx.id_caja === ln.id_caja; });
       var label = ln.id_caja + (cajaObj ? ' ' + cajaObj.nombre_caja : '');
       if (boxMap[ln.id_sku].indexOf(label) === -1) boxMap[ln.id_sku].push(label);
     });
-    state.donaciones.forEach(function (d) {
+    don.forEach(function (d) {
       if (d.id_sku && d.estado === 'COMPROMETIDO' && d.tipo_aporte !== 'DINERO') {
         donMap[d.id_sku] = (donMap[d.id_sku] || 0) + Number(d.cantidad_comprometida || 0);
       }
     });
-    return state.padron.map(function (sk) {
+    return pad.map(function (sk) {
       var agg = stockMap[sk.id_sku] || { disp: 0, noEnc: 0, esp: 0, alerts: [] };
-      var reqTotal = computeRequirement(sk, state.config);
+      var reqTotal = computeRequirement(sk, cfg);
       var diff = reqTotal === null ? null : Math.round((agg.disp - reqTotal) * 100) / 100;
       var sem = 'PENDIENTE_REQ';
       if (reqTotal !== null) {
@@ -962,6 +1241,7 @@
 
   global.EmausStore = {
     state: state,
+    hasModulo: hasModulo,
     initConnection: initConnection,
     getSavedSbConfig: getSavedSbConfig,
     saveSbConfig: saveSbConfig,
@@ -969,21 +1249,23 @@
     resetLocalDemo: resetLocalDemo,
     getStoredSession: getStoredSession,
     setSession: setSession,
-    getQrRemember: getQrRemember,
-    setQrRemember: setQrRemember,
     normLast9: normLast9,
     setOnSync: function (cb) { onSyncCallback = cb; },
     login: login,
     logout: logout,
+    changeMyPin: changeMyPin,
     loadAllData: loadAllData,
     loadPublicNeeds: loadPublicNeeds,
+    saveActividad: saveActividad,
+    deleteActividad: deleteActividad,
+    rsvpActividad: rsvpActividad,
+    markMyAttendance: markMyAttendance,
+    generateWednesdays: generateWednesdays,
     updateRetiroParams: updateRetiroParams,
     updateStockLine: updateStockLine,
     updateSkuRequirement: updateSkuRequirement,
     submitDonation: submitDonation,
     updateDonationStatus: updateDonationStatus,
-    loadQrSession: loadQrSession,
-    submitQrAttendance: submitQrAttendance,
     savePersona: savePersona,
     savePrograma: savePrograma,
     saveSesion: saveSesion,

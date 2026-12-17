@@ -1,4 +1,4 @@
-const CACHE_NAME = 'emaus-logistica-v2';
+const CACHE_NAME = 'emaus-logistica-v3';
 const STATIC_ASSETS = [
   './',
   './index.html',
